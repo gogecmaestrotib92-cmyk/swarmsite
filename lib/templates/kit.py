@@ -16,6 +16,8 @@ else, so it works for every template without a line in any of them:
     design/sections/NN-name.html   each part of the page on its own: a whole document that links the three files above
     design/page.html         the page put together again from those parts and only from them
     design/DESIGN.md         the look in words and numbers, for the person and for the AI tool they build with
+    design/shadcn/theme.css  the same look as the variables shadcn/ui asks for, so components added from it (or from a
+                             registry built on it) arrive in this design — only when `measured` holds a theme reading
 
 Two promises, both measured and neither assumed:
     1. page.html looks like the preview, screen by screen (the parts lose nothing) — lib/qa/package_compare.mjs holds
@@ -228,6 +230,102 @@ def token_use(css, token):
     return ', '.join('%s (%d)' % (k, n) for k, n in sorted(seen.items(), key=lambda kv: -kv[1])[:3])
 
 
+def _mix(a, b, t):
+    """colour a moved the share t toward b; both '#rrggbb'"""
+    pa, pb = [int(a[i:i + 2], 16) for i in (1, 3, 5)], [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return '#' + ''.join('%02x' % round(x + (y - x) * t) for x, y in zip(pa, pb))
+
+
+def _ratio(a, b):
+    """contrast of two '#rrggbb'"""
+    def lum(h):
+        v = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b_ = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in v]
+        return .2126 * r + .7152 * g + .0722 * b_
+    x, y = lum(a), lum(b)
+    return (max(x, y) + .05) / (min(x, y) + .05)
+
+
+def _hex(v):
+    return v if isinstance(v, str) and re.fullmatch(r'#[0-9a-f]{6}(?:[0-9a-f]{2})?', v) else None
+
+
+def theme_values(theme):
+    """the variables of shadcn/ui's theme, each from what kit_measure.mjs read of the page ('measured') or, where the
+    page never does that job, worked out from its ground and its ink ('derived' — said so in the file). None when the
+    reading lacks the two values everything hangs on."""
+    t = theme if isinstance(theme, dict) else {}
+    ground, text = _hex(t.get('ground')), _hex(t.get('text'))
+    if not ground or not text or len(ground) != 7 or len(text) != 7:
+        return None
+    rows = []
+
+    def put(name, value, how):
+        rows.append((name, value, how))
+
+    primary, on_primary = _hex(t.get('primary')), _hex(t.get('primary_text'))
+    card, border, muted = _hex(t.get('card')), _hex(t.get('border')), _hex(t.get('muted'))
+    quiet = _mix(ground, text, .06)
+    if primary and on_primary and _ratio(primary, on_primary[:7]) < 3:          # words read off a button that do not read on it (a label over a picture): not taken
+        on_primary = None
+    put('--background', ground, 'measured: the page\'s ground')
+    put('--foreground', text, 'measured: the running text')
+    put('--card', card or ground, 'measured: the page\'s boxes' if card else 'derived: the page has no boxes of another ground')
+    put('--card-foreground', text, 'the running text')
+    put('--popover', card or ground, 'as --card')
+    put('--popover-foreground', text, 'the running text')
+    put('--primary', primary or text, 'measured: the page\'s filled button' if primary else 'derived: the page has no filled button; its ink')
+    fill = (primary or text)[:7]
+    put('--primary-foreground', on_primary if primary and on_primary else max((ground, text), key=lambda c: _ratio(fill, c)),
+        'measured: the words on that button' if primary and on_primary else 'derived: whichever of the ground and the ink reads better on it')
+    put('--secondary', quiet, 'derived: the ground, 6 % toward the ink')
+    put('--secondary-foreground', text, 'the running text')
+    put('--muted', quiet, 'derived: as --secondary')
+    if muted and _ratio(muted[:7], ground) < 4.5:                               # the library sets small words in it: it has to read
+        muted = None
+    soft = next((c for c in (_mix(text, ground, k) for k in (.35, .25, .15)) if _ratio(c, ground) >= 4.5), text)
+    put('--muted-foreground', muted or soft, 'measured: the page\'s quieter text' if muted else 'derived: the ink, moved toward the ground as far as it still reads')
+    put('--accent', quiet, 'derived: as --secondary (a hover ground, not the brand colour)')
+    put('--accent-foreground', text, 'the running text')
+    put('--destructive', '#c0392b', 'not from the page: it shows no error colour. Decide it once, here')
+    put('--border', border or _mix(ground, text, .14), 'measured: the page\'s lines' if border else 'derived: the ground, 14 % toward the ink')
+    put('--input', border or _mix(ground, text, .14), 'as --border')
+    put('--ring', primary or text, 'as --primary')
+    r = t.get('radius')
+    radius = '9999px' if r == 'full' else ('%dpx' % r if isinstance(r, (int, float)) and r >= 0 else None)
+    faces = {k: v for k, v in (t.get('faces') or {}).items() if isinstance(v, str) and v and not re.search(r'[;{}<>]', v)}
+    return {'rows': rows, 'radius': radius, 'faces': faces}
+
+
+def shadcn_theme(theme, name=''):
+    """design/shadcn/theme.css — or None when the page gave no theme reading"""
+    v = theme_values(theme)
+    if not v:
+        return None
+    L = ['/* %s — this design as the variables shadcn/ui reads (https://ui.shadcn.com/docs/theming).' % (name or 'Your site').replace('*/', '* /'),      # a name cannot close the comment
+         '   Paste the :root block over the one in your global stylesheet (app/globals.css), and the @theme lines into its',
+         '   `@theme inline` block. Every component you then add — from shadcn/ui or from a registry built on it — arrives',
+         '   in this design instead of the default one. Each value says where it comes from: "measured" was read off the',
+         '   finished page; "derived" is worked out from the page\'s ground and ink because the page never does that job.',
+         '   The page has one tone, so there is no .dark block: delete the default one or the components will leave the design. */',
+         ':root {']
+    L.append('  --radius: %s;%s' % (v['radius'] or '0.625rem', '  /* measured: the corner of the page\'s button */' if v['radius'] else '  /* not from the page: the library\'s own */'))
+    for name_, value, how in v['rows']:
+        L.append('  %s: %s;  /* %s */' % (name_, value, how))
+    L.append('}')
+    f = v['faces']
+    if f:
+        L += ['', '/* the typefaces — loaded by ../design.css from ../../fonts/; link that file or copy its @font-face rules */', '@theme inline {']
+        if f.get('body'):
+            L.append('  --font-sans: "%s", ui-sans-serif, system-ui, sans-serif;' % f['body'])
+        if f.get('heading') and f.get('heading') != f.get('body'):
+            L.append('  --font-heading: "%s", "%s", sans-serif;  /* headings: add `font-heading` to them */' % (f['heading'], f.get('body') or 'system-ui'))
+        if f.get('mono'):
+            L.append('  --font-mono: "%s", ui-monospace, monospace;' % f['mono'])
+        L.append('}')
+    return '\n'.join(L) + '\n'
+
+
 def design_md(p, name, measured=None):
     css = '\n'.join(p['css'])
     loaded, stacks = _faces(css)
@@ -242,7 +340,11 @@ def design_md(p, name, measured=None):
     if p['js']:
         L.append('| `design.js` | The page\'s movement and behaviour. Link it at the end of `<body>`. |')
     L += ['| `sections/` | Each part of the page as its own file: open one, copy the part you need. |',
-          '| `page.html` | The whole page put together from those parts: the starting point for a new page. |', '',
+          '| `page.html` | The whole page put together from those parts: the starting point for a new page. |']
+    themed = theme_values(m.get('theme')) is not None
+    if themed:
+        L.append('| `shadcn/theme.css` | The same look as the variables shadcn/ui reads: components you add from a library arrive in this design. |')
+    L += ['',
           '## Start a new page', '',
           '1. Copy `page.html` and give it the new page\'s name.',
           '2. Delete the sections the new page does not need; keep the first and the last (the top bar and the foot).',
@@ -279,13 +381,29 @@ def design_md(p, name, measured=None):
           '- Corners, shadows and borders are the ones in `design.css`. Do not round, shade or outline a new block by eye.',
           '- Spacing between sections is the sections\' own. Do not add margins round a section to "give it air".',
           '- A new part is built from the classes of an existing one. If nothing fits, say so and decide the new part once, in `design.css`.', '',
-          '## For the AI tool you build with', '',
+          ]
+    if themed:
+        L += ['## Parts the page does not have (dialogs, forms, menus, tables)', '',
+              'The page is one page: it has no dialog, no long form, no data table. Do not draw those by eye. Take them from a',
+              'component library and let the design dress them:', '',
+              '1. In a React + Tailwind project, set up shadcn/ui (`npx shadcn@latest init`).',
+              '2. Put `shadcn/theme.css` in place of the default theme, as the note at its top says.',
+              '3. Add the parts you need (`npx shadcn@latest add dialog input select table`). A registry built on shadcn/ui takes the same theme; read its licence before you ship its code.',
+              '4. Hold the result beside `page.html`. Whatever still looks like the library\'s default — its corner, its shadow, its grey, its spacing — is changed to the value this file gives, never the other way.', '',
+              'Not in a React project? The same values are in `tokens.css` and `design.css`; build the part from the nearest section.', '']
+    L += ['## For the AI tool you build with', '',
           'Paste this to Cursor, Claude Code or whichever tool writes your pages:', '',
           '> This site has a finished design in the `design/` folder. Read `design/DESIGN.md`, `design/tokens.css` and the files in',
           '> `design/sections/` before you write anything. Build every page from those sections and the classes in',
           '> `design/design.css`. Do not add colours, typefaces, font sizes, radii, shadows or gradients that are not already',
           '> there, and do not restyle existing classes. If a page needs a part the design does not have, stop and show me',
           '> the nearest existing section and what you would change in it.', '']
+    if themed:
+        L += ['For a part the design does not have, and a project that uses shadcn/ui:', '',
+              '> Read `design/DESIGN.md` and `design/shadcn/theme.css`. Fetch the component from the registry. Before placing it, replace',
+              '> every default value in it (typeface, colour, radius, shadow, spacing) with the value the design gives. Write the layout in',
+              '> words first, build second, take a screenshot third. Then list what in the screenshot a default shadcn page also has and',
+              '> `design/page.html` does not, fix each, and repeat until the list is empty.', '']
     return '\n'.join(L)
 
 
@@ -301,6 +419,9 @@ def kit(page, measured=None, name=''):
         files['design/sections/%02d-%s.html' % (i, s['name'])] = _doc(p, [s], 1, '%s — %s' % (name or 'Design', s['name']))
     files['design/page.html'] = _doc(p, p['sections'], 0, name or 'New page')
     files['design/DESIGN.md'] = design_md(p, name, measured)
+    theme = shadcn_theme((measured or {}).get('theme'), name)
+    if theme:
+        files['design/shadcn/theme.css'] = theme
     files['design/kit.json'] = json.dumps({'sections': ['%02d-%s' % (i, s['name']) for i, s in enumerate(p['sections'], 1)], 'tokens': len(p['tokens']),
                                             'script': bool(p['js']), 'outside_scripts': p['outside_js']}, indent=1) + '\n'
     return {k: v.encode('utf-8') for k, v in files.items()}

@@ -322,7 +322,9 @@ def describe(out_zip, measured):
         return False
     try:
         name = ((json.loads(files['data.json']).get('brand') or {}).get('name') if 'data.json' in files else '') or 'Your page'
-        files['design/DESIGN.md'] = _kit().kit(files['index.html'].decode('utf-8'), measured, name)['design/DESIGN.md']
+        made = _kit().kit(files['index.html'].decode('utf-8'), measured, name)
+        files['design/DESIGN.md'] = made['design/DESIGN.md']
+        extra = {k: v for k, v in made.items() if k.startswith('design/shadcn/')}      # the theme exists only once the page was measured
     except Exception:
         return False
     tmp = out_zip.with_suffix(out_zip.suffix + '.part')
@@ -331,6 +333,11 @@ def describe(out_zip, measured):
             info = zipfile.ZipInfo(i.filename, date_time=i.date_time)
             info.compress_type, info.external_attr = i.compress_type, i.external_attr
             z.writestr(info, files[i.filename])
+        for n in sorted(extra):
+            if n not in files:
+                info = zipfile.ZipInfo(n, date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+                z.writestr(info, extra[n])
     tmp.replace(out_zip)
     return True
 

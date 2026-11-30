@@ -88,3 +88,40 @@ def test_a_right_to_left_page_keeps_its_direction_in_every_file_of_the_download(
     docs = [v.decode() for k, v in K.kit(page, name='x').items() if k.endswith('.html')]
     assert docs and all('dir="rtl"' in t.split('<head>')[0] for t in docs), 'each page of the download opens right to left'
     assert not any('dir=' in v.decode().split('<head>')[0] for k, v in K.kit(PAGE, name='x').items() if k.endswith('.html'))
+
+
+THEME = {'ground': '#ffffff', 'text': '#2b2b2b', 'muted': '#6b6b6b', 'primary': '#b3541e', 'primary_text': '#ffffff', 'radius': 'full', 'border': '#dbdbdb', 'card': '#f5f5f5',
+         'faces': {'heading': 'Besley', 'body': 'Geist', 'mono': None}}
+
+
+def _vars(css):
+    return dict(re.findall(r'^\s*(--[a-z0-9-]+):\s*([^;]+);', css, re.M))
+
+
+def test_a_measured_page_gives_a_theme_a_component_library_reads():
+    f = K.kit(PAGE, name='Tally', measured={'type': [], 'theme': THEME})
+    css = f['design/shadcn/theme.css'].decode()
+    v = _vars(css)
+    # every variable shadcn/ui's theme documents for a page (ui.shadcn.com/docs/theming, read 2026-11-30), none left to its default
+    for name in ('--radius --background --foreground --card --card-foreground --popover --popover-foreground --primary --primary-foreground --secondary '
+                 '--secondary-foreground --muted --muted-foreground --accent --accent-foreground --destructive --border --input --ring').split():
+        assert name in v, name
+    assert v['--background'] == '#ffffff' and v['--primary'] == '#b3541e' and v['--primary-foreground'] == '#ffffff' and v['--radius'] == '9999px' and v['--border'] == '#dbdbdb'
+    assert '--font-sans: "Geist"' in css and '--font-heading: "Besley"' in css and '--font-mono' not in css and '.dark' not in css.split('*/', 1)[1]
+    md = f['design/DESIGN.md'].decode()
+    assert 'shadcn/theme.css' in md and 'repeat until the list is empty' in md and 'read its licence' in md
+    # a page that was not measured has no theme and says nothing of one: nothing is guessed from the markup
+    bare = K.kit(PAGE, name='Tally')
+    assert 'design/shadcn/theme.css' not in bare and 'shadcn' not in bare['design/DESIGN.md'].decode()
+    assert K.shadcn_theme({'ground': '#fff', 'text': None}) is None and K.shadcn_theme(None) is None
+    assert K.shadcn_theme(THEME, 'a*/b{}').count('*/') == K.shadcn_theme(THEME, 'ab').count('*/')
+
+
+def test_what_the_page_never_does_is_worked_out_and_said_and_always_reads():
+    thin = {'ground': '#0c0d10', 'text': '#f5f4ef', 'muted': '#4a4a4a', 'primary': '#35e0a1', 'primary_text': '#4a4948', 'radius': None, 'border': None, 'card': None, 'faces': {'body': 'x;}</style>'}}
+    css = K.shadcn_theme(thin)
+    v = _vars(css)
+    assert 'derived' in css and v['--card'] == '#0c0d10' and v['--radius'] == '0.625rem' and 'font' not in css.split('*/', 1)[1].split('}')[0] and '</style>' not in css
+    for a, b, least in (('--background', '--foreground', 4.5), ('--primary', '--primary-foreground', 4.5), ('--background', '--muted-foreground', 4.5), ('--card', '--card-foreground', 4.5)):
+        assert K._ratio(v[a][:7], v[b][:7]) >= least, (a, b)
+    assert K._ratio(v['--background'], v['--border'][:7]) > 1.1
