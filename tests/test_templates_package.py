@@ -257,5 +257,8 @@ def test_the_real_templates_package_looks_like_its_preview(tmp_path, slug, clien
     again = P.build(slug, d, tmp_path / 'src', tmp_path / 'again.zip')
     with zipfile.ZipFile(rep['zip']) as z, zipfile.ZipFile(again['zip']) as z0:
         md = z.read('design/DESIGN.md').decode('utf-8')
-        assert z.namelist() == z0.namelist() and all(z.read(n) == z0.read(n) for n in z.namelist() if n != 'design/DESIGN.md') and z.testzip() is None
+        told = ('design/DESIGN.md', 'design/shadcn/theme.css')      # the guide, and the theme that exists only once the page was measured
+        assert [n for n in z.namelist() if n not in told[1:]] == z0.namelist() and all(z.read(n) == z0.read(n) for n in z0.namelist() if n not in told) and z.testzip() is None
+        theme = z.read('design/shadcn/theme.css').decode('utf-8')
+        assert '--background:' in theme and '--primary:' in theme and slug not in theme and 'shadcn/theme.css' in md
         assert 'Type as it is set' in md and 'Type as it is set' not in z0.read('design/DESIGN.md').decode('utf-8') and slug not in md
